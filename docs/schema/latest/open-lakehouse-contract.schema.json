@@ -197,7 +197,7 @@
             }
           ],
           "default": null,
-          "description": "error (default) | warning | info.",
+          "description": "critical | high (default) | medium | low. error, warning and info are read as high, medium and low.",
           "title": "Severity"
         },
         "category": {
@@ -543,6 +543,29 @@
       "title": "DltSourceConfig",
       "type": "object"
     },
+    "DocumentQuarantine": {
+      "additionalProperties": false,
+      "description": "When rejected DOCUMENTS fail the run. Only for a contract that reads documents.\n\nDocuments arrive a few at a time, so one blurred photo can be a whole batch: a share alone\ncannot tell it from a supplier whose layout changed. Both numbers must be met::\n\n    quarantine:\n      documents:\n        fail_above_rejected: 0.5   # more than half rejected\n        over_at_least: 10          # counted over at least 10 documents\n\nA smaller batch is counted together with the documents of the runs before it. Below the\nlimit the rejected documents wait in quarantine and the run goes on, marked `partial`.",
+      "properties": {
+        "fail_above_rejected": {
+          "default": 0.5,
+          "description": "The run fails when more than this share of the documents (0 to 1) is rejected. `1` never fails it.",
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Fail Above Rejected",
+          "type": "number"
+        },
+        "over_at_least": {
+          "default": 10,
+          "description": "The fewest documents the share is judged on. A smaller batch is counted with the most recent documents before it; with too few even then, the run goes on.",
+          "minimum": 1,
+          "title": "Over At Least",
+          "type": "integer"
+        }
+      },
+      "title": "DocumentQuarantine",
+      "type": "object"
+    },
     "DownstreamConsumer": {
       "additionalProperties": false,
       "description": "A downstream consumer of a contract's output.\n\nEnables end-to-end lineage tracking from source \u2192 gold \u2192 dashboard/report.\nDeclared on gold-layer contracts to capture what uses the data.\n\nExample YAML:\n    downstream:\n      - type: dashboard\n        name: Monthly Revenue Dashboard\n        platform: power_bi\n        url: https://app.powerbi.com/groups/.../dashboards/...\n        owner: analytics-team\n        refresh: \"daily 06:00 UTC\"\n\n      - type: report\n        name: Weekly Sales Report\n        platform: databricks_sql\n\n      - type: api\n        name: Customer Lookup API\n        platform: internal\n        url: https://api.internal.com/v1/customers\n\n      - type: ml_model\n        name: Churn Prediction\n        platform: mlflow\n        owner: data-science\n\n      - type: feed                  # data sent OUTSIDE the platform\n        name: Driver payouts to Sage\n        destination: sage           # target system (a system slug when it is one of ours)\n        format: csv\n        delivery: sftp              # sftp | api | file_share | database | email | other\n        path: /outbound/payouts/\n        refresh: \"daily 02:00 UTC\"\n\nA ``feed`` is declared, never observed: nothing scans data leaving the platform, so a\nfeed is exactly as complete as its contract says (2026-11-26).",
@@ -736,6 +759,48 @@
       "type": "object",
       "additionalProperties": false
     },
+    "EscalateConfig": {
+      "additionalProperties": false,
+      "description": "The model that reads a document LakeLogic's own reader read badly.\n\nLakeLogic reads every document first (OCR and patterns: no model, no cost). Only a document\nread below ``below_confidence`` goes to the model; the better reading is kept, and\n``_lakelogic_extraction_attempts`` records both::\n\n    extraction:\n      provider: document\n      escalate:\n        provider: xai\n        model: grok-4.5\n        below_confidence: 0.9\n\nWhat is still below the bar is decided by a quality rule, as for any extraction.",
+      "properties": {
+        "provider": {
+          "description": "A model provider (openai, anthropic, xai, ...).",
+          "title": "Provider",
+          "type": "string"
+        },
+        "model": {
+          "description": "The model, named: never `auto`.",
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "below_confidence": {
+          "default": 0.9,
+          "description": "The share of the contract's fields LakeLogic must find. Below it, the model reads the document.",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Below Confidence",
+          "type": "number"
+        },
+        "send": {
+          "default": "auto",
+          "description": "`auto`: the picture of a scan or photo when the provider's models read pictures, the text of anything else. `text`: OCR text only. `picture`: always the picture.",
+          "enum": [
+            "auto",
+            "text",
+            "picture"
+          ],
+          "title": "Send",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model"
+      ],
+      "title": "EscalateConfig",
+      "type": "object"
+    },
     "ExternalLogic": {
       "description": "External logic hook for advanced processing.\n\n``engine`` is REQUIRED: external logic operates on an engine-specific\nDataFrame, so the engine it runs against must be declared explicitly\n(polars | spark | duckdb | ...) rather than left to an implicit default.",
       "properties": {
@@ -890,6 +955,58 @@
           },
           "title": "Context Columns",
           "type": "array"
+        },
+        "line_items": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LineItemsConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "One row per item instead of one per document. Needs a model provider: the pattern readers find one value per field. A document with no items keeps one row with its item fields empty."
+        },
+        "send": {
+          "default": "text",
+          "description": "What a model provider is given. `text`: the document's text (OCR for a scan). `auto`: the picture of a scan or photo when the provider's models read pictures, the text of anything else. `picture`: always the picture.",
+          "enum": [
+            "auto",
+            "text",
+            "picture"
+          ],
+          "title": "Send",
+          "type": "string"
+        },
+        "date_order": {
+          "anyOf": [
+            {
+              "enum": [
+                "day_first",
+                "month_first"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Which way round the documents print a date such as 02/11/2026. Without it such a date is left as printed and fails a `date` field's type; a month written as a word, and a day above 12, need no order.",
+          "title": "Date Order"
+        },
+        "escalate": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EscalateConfig"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "With `provider: document`: the model that reads only the documents LakeLogic's own reader read badly."
         },
         "preprocessing": {
           "anyOf": [
@@ -1278,7 +1395,7 @@
           "title": "Extraction Task"
         },
         "extraction_examples": {
-          "description": "Examples for extraction. Under `provider: document` the FIRST entry is the field's regex: the printed label then ONE capture group, e.g. `Invoice\\s*No\\s*[:\\t ]*\\s*([A-Z]{3}-\\d{4})`. Keep amounts and dates `string`; cast in silver.",
+          "description": "Examples for extraction. Under `provider: document` the FIRST entry is the field's regex: the printed label then ONE capture group, e.g. `Invoice\\s*No\\s*[:\\t ]*\\s*([A-Z]{3}-\\d{4})`. An amount typed `decimal` and a date typed `date` are read as a document prints them (`1,250.00`, `2 November 2026`); for 02/11/2026 see `extraction.date_order`.",
           "items": {
             "type": "string"
           },
@@ -1333,7 +1450,7 @@
           "type": "string"
         },
         "severity": {
-          "default": "error",
+          "default": "high",
           "title": "Severity",
           "type": "string"
         }
@@ -1345,6 +1462,43 @@
       "title": "ForeignKeyRef",
       "type": "object",
       "additionalProperties": false
+    },
+    "GoldenRecordConfig": {
+      "additionalProperties": false,
+      "description": "One row per permanent id, read from a ``match`` contract's output.",
+      "properties": {
+        "key": {
+          "description": "The permanent id column, such as `person_id`.",
+          "title": "Key",
+          "type": "string"
+        },
+        "sources": {
+          "description": "The systems in the order they are trusted, by the names the match recorded. Each field takes the first one that has a value.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Sources",
+          "type": "array"
+        },
+        "prefer": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "A different order for one field. Systems left out follow in the usual order.",
+          "title": "Prefer",
+          "type": "object"
+        }
+      },
+      "required": [
+        "key",
+        "sources"
+      ],
+      "title": "GoldenRecordConfig",
+      "type": "object"
     },
     "Info": {
       "description": "Contract metadata such as title, version, and ownership.",
@@ -1503,6 +1657,32 @@
       "title": "Info",
       "type": "object",
       "additionalProperties": false
+    },
+    "LineItemsConfig": {
+      "additionalProperties": false,
+      "description": "One row per ITEM of a document (an invoice's lines) instead of one row per document.",
+      "properties": {
+        "fields": {
+          "description": "The output fields read once per item. Every other output field is read once per document and repeated on each of its rows.",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Fields",
+          "type": "array"
+        },
+        "number_column": {
+          "default": "item_number",
+          "description": "Integer column holding the item's position in its document (1, 2, 3...). With the document's path it identifies a row. Declare it in `model.fields`.",
+          "title": "Number Column",
+          "type": "string"
+        }
+      },
+      "required": [
+        "fields"
+      ],
+      "title": "LineItemsConfig",
+      "type": "object"
     },
     "LineageConfig": {
       "additionalProperties": false,
@@ -1705,6 +1885,291 @@
       "title": "Link",
       "type": "object",
       "additionalProperties": false
+    },
+    "MatchConfig": {
+      "additionalProperties": false,
+      "description": "Which records are the same person or thing.",
+      "properties": {
+        "name": {
+          "description": "What is matched, such as `person`.",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "method": {
+          "description": "`exact`: both sides share a reliable id. `rules`: points you set. `splink`: weights learned from the data.",
+          "enum": [
+            "exact",
+            "rules",
+            "splink"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "source_name": {
+          "description": "The name this contract's own source is recorded under, such as `silver_resident`. Permanent: changing it makes every record of that table new.",
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Source Name",
+          "type": "string"
+        },
+        "key": {
+          "description": "The column that identifies a record in this contract's source.",
+          "title": "Key",
+          "type": "string"
+        },
+        "with": {
+          "description": "The other tables, by their name in `links`. Leave out to find repeats inside one table.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/MatchTable"
+              }
+            ]
+          },
+          "title": "With",
+          "type": "array"
+        },
+        "on": {
+          "description": "`exact` only. The shared id column(s).",
+          "items": {
+            "type": "string"
+          },
+          "title": "On",
+          "type": "array"
+        },
+        "compare": {
+          "items": {
+            "$ref": "#/$defs/MatchField"
+          },
+          "title": "Compare",
+          "type": "array"
+        },
+        "only_compare_when_same": {
+          "description": "Two records are compared when ANY entry agrees. An entry that is a list needs all of its fields to agree.",
+          "items": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ]
+          },
+          "title": "Only Compare When Same",
+          "type": "array"
+        },
+        "never_accept_when": {
+          "description": "Pairs that go to a person however high they score. Required when a `person_name` is compared, because relatives share a surname and an address.",
+          "items": {
+            "$ref": "#/$defs/MatchGuard"
+          },
+          "title": "Never Accept When",
+          "type": "array"
+        },
+        "accept_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Join automatically at this score. `rules`: 0 to 100. `splink`: 0 to 1.",
+          "title": "Accept At"
+        },
+        "review_at": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Ask a person from this score.",
+          "title": "Review At"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`splink` only. The approved, saved weights.",
+          "title": "Model"
+        },
+        "id_column": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The permanent id column. Default `<name>_id`.",
+          "title": "Id Column"
+        }
+      },
+      "required": [
+        "name",
+        "method",
+        "source_name",
+        "key"
+      ],
+      "title": "MatchConfig",
+      "type": "object"
+    },
+    "MatchField": {
+      "additionalProperties": false,
+      "description": "One field to compare, and how.",
+      "properties": {
+        "field": {
+          "title": "Field",
+          "type": "string"
+        },
+        "using": {
+          "default": "exact",
+          "description": "`exact`: same or not. `similar_text`: word order and small differences forgiven (company names). `person_name`: misspellings and initials forgiven. `date`: day and month swapped, or one digit wrong, earns part of the points.",
+          "enum": [
+            "exact",
+            "similar_text",
+            "person_name",
+            "date"
+          ],
+          "title": "Using",
+          "type": "string"
+        },
+        "points": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 100,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`rules` only. The points of all fields add up to 100.",
+          "title": "Points"
+        },
+        "ignore": {
+          "description": "`similar_text` only. Words that say nothing, such as `ltd`.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Ignore",
+          "type": "array"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "title": "MatchField",
+      "type": "object"
+    },
+    "MatchGuard": {
+      "additionalProperties": false,
+      "description": "A pair that breaks a guard is never joined automatically, whatever it scored.",
+      "properties": {
+        "field": {
+          "description": "One of the fields in `compare`.",
+          "title": "Field",
+          "type": "string"
+        },
+        "is": {
+          "anyOf": [
+            {
+              "enum": [
+                "different",
+                "clearly_different"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "`different`: both filled in and not the same. `clearly_different`: more than a misspelling or an initial apart.",
+          "title": "Is"
+        },
+        "years_apart": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Dates this many years or more apart.",
+          "title": "Years Apart"
+        }
+      },
+      "required": [
+        "field"
+      ],
+      "title": "MatchGuard",
+      "type": "object"
+    },
+    "MatchTable": {
+      "additionalProperties": false,
+      "description": "Another table whose records are matched: one of the contract's ``links``.",
+      "properties": {
+        "link": {
+          "description": "The name of an entry in `links`.",
+          "title": "Link",
+          "type": "string"
+        },
+        "key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The column that identifies a record here. Default: the same column as `match.key`.",
+          "title": "Key"
+        },
+        "fields": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Where this table names a column differently: `{first_name: given_name}`.",
+          "title": "Fields",
+          "type": "object"
+        }
+      },
+      "required": [
+        "link"
+      ],
+      "title": "MatchTable",
+      "type": "object"
     },
     "Materialization": {
       "additionalProperties": false,
@@ -2744,7 +3209,7 @@
           "title": "Description"
         },
         "severity": {
-          "default": "error",
+          "default": "high",
           "title": "Severity",
           "type": "string"
         },
@@ -2860,6 +3325,18 @@
           "default": false,
           "title": "Fail On Quarantine",
           "type": "boolean"
+        },
+        "documents": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DocumentQuarantine"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Only for a contract that reads documents (`extraction`): how many rejected documents fail the run. Default: more than half, over at least 10 documents."
         },
         "notifications_enabled": {
           "default": true,
@@ -5400,7 +5877,7 @@
             }
           ],
           "default": null,
-          "description": "error (default) | warning | info.",
+          "description": "critical | high (default) | medium | low. error, warning and info are read as high, medium and low.",
           "title": "Severity"
         },
         "category": {
@@ -7972,6 +8449,30 @@
         }
       ],
       "default": null
+    },
+    "match": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/MatchConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Find the records, across tables, that are the same person, supplier or thing. Produces one row per record with its permanent id."
+    },
+    "golden_record": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/GoldenRecordConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "One row per permanent id, each value from the most trusted system that has it. Reads the output of a `match` contract."
     },
     "observatory": {
       "anyOf": [

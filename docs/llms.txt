@@ -103,6 +103,7 @@ Found by running LLMs against this file; each one fails validation or lint:
 - [Compliance](https://olc.lakelogic.io/reference/compliance.html)
 - [Transformation](https://olc.lakelogic.io/reference/transformation.html)
 - [External Logic (Spark / notebooks)](https://olc.lakelogic.io/reference/external-logic.html)
+- [Record Matching & Golden Record](https://olc.lakelogic.io/reference/matching.html)
 - [Materialization & Storage](https://olc.lakelogic.io/reference/materialization.html)
 - [Server & Output](https://olc.lakelogic.io/reference/server.html)
 - [Lineage](https://olc.lakelogic.io/reference/lineage.html)

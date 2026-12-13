@@ -69,6 +69,8 @@ CAPABILITIES: dict[str, str] = {
     "transformations": "SQL or structured steps before (`pre`) or after (`post`) quality checks: rename, derive, dedup, filter, join.",
     "logic": "Full SQL that produces the output, instead of step-by-step transformations.",
     "external_logic": "A Python/notebook hook for processing SQL cannot express.",
+    "match": "Record matching: which records across tables are the same person, supplier or thing (`exact`, `rules`, `splink`). Produces the link table.",
+    "golden_record": "One row per matched person or thing, each value from the most trusted system.",
     "quality": "Row rules (failing rows quarantined) and dataset rules (checked once per run).",
     "quarantine": "Where rejected rows go (table, path or database) and who is notified.",
     "schema_policy": "What happens to unknown or changed columns: allow, drop, quarantine, evolve.",
@@ -157,6 +159,10 @@ TASKS: list[tuple[str, str]] = [
         "`materialization.deletion` (needs `strategy: merge`)",
     ),
     ("Extract fields from PDFs", "`extraction`"),
+    (
+        "Find the same person or supplier across tables",
+        "`match` (one contract, the link table), then `golden_record` (a second contract, one row per person)",
+    ),
     ("Name the business concept", "`entity` (defined in `_domain.yaml`)"),
 ]
 
@@ -173,7 +179,7 @@ quality:
   dataset_rules:                         # `unique` is a DATASET rule, never a row rule
     - unique: email                      # one column
     - unique: [order_id, line_no]        # composite key
-    - unique: {field: email, severity: warning}      # mapping: exactly one of
+    - unique: {field: email, severity: medium}      # mapping: exactly one of
     - {name: sku_unique, unique: sku}                #   field | columns; labels
                                                      #   (name, severity, category,
                                                      #   description) beside or inside
@@ -283,7 +289,7 @@ quality:
       category: validity           # completeness | uniqueness | validity | consistency | accuracy
       description: Fares are never negative
       sql: "fare_amount >= 0"
-      severity: error
+      severity: high
   dataset_rules:                   # checked once per run, over the whole dataset
     - unique: trip_id
     - row_count_between: {min: 1}

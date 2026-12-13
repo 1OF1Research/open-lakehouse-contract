@@ -851,6 +851,22 @@ Cardinality = Literal[
 ]
 
 
+class SharedCondition(_Base):
+    """What it means for a row to be in a named state, agreed once for the domain.
+
+    A rule in any of the domain's contracts uses it by name, ``meets('Tenancy.active')``, instead
+    of copying the SQL, so a change of policy is one change.
+    """
+
+    description: Optional[str] = None
+    #: One true or false test of a row of ``dataset``.
+    sql: str
+    #: The dataset whose columns ``sql`` reads.
+    dataset: Optional[str] = None
+    #: The column other datasets are matched by. Default: the concept's ``identifier``.
+    key: Optional[str] = None
+
+
 class BusinessConcept(_Base):
     """One business concept (Customer, Trip), defined once for the domain.
 
@@ -864,6 +880,13 @@ class BusinessConcept(_Base):
     #: The column that identifies one instance, e.g. ``customer_id``.
     identifier: Optional[str] = None
     example: Optional[str] = None
+    #: Named states of the concept, used in rules as ``meets('Concept.condition')``.
+    conditions: Dict[str, SharedCondition] = Field(default_factory=dict)
+
+    @field_validator("conditions", mode="before")
+    @classmethod
+    def _no_conditions_is_empty(cls, value: Any) -> Any:
+        return {} if value is None else value
 
     @field_validator("also_called", mode="before")
     @classmethod

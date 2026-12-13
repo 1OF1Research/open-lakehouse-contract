@@ -802,7 +802,7 @@ class ForeignKeyRef(BaseModel):
 
     contract: str
     column: str
-    severity: str = "error"
+    severity: str = "high"
 
 
 class RowRuleReferentialIntegrity(BaseModel):
@@ -847,7 +847,8 @@ class UniqueRuleSpec(BaseModel):
         default=None, description="Rule name; default `<columns>_unique`."
     )
     severity: Optional[str] = Field(
-        default=None, description="error (default) | warning | info."
+        default=None,
+        description="critical | high (default) | medium | low. error, warning and info are read as high, medium and low.",
     )
     category: Optional[str] = Field(
         default=None, description="Defaults to `uniqueness`."
@@ -885,7 +886,8 @@ class DatasetRuleUnique(BaseModel):
         default=None, description="Rule name; default `<columns>_unique`."
     )
     severity: Optional[str] = Field(
-        default=None, description="error (default) | warning | info."
+        default=None,
+        description="critical | high (default) | medium | low. error, warning and info are read as high, medium and low.",
     )
     category: Optional[str] = Field(
         default=None, description="Defaults to `uniqueness`."
@@ -934,7 +936,7 @@ class QualityRule(BaseModel):
     #: that names no category is unclassified, and must be visibly so.
     category: Optional[str] = None
     description: Optional[str] = None
-    severity: str = "error"
+    severity: str = "high"
     phase: str = "pre"
     must_be_between: Optional[List[float]] = None
     must_be_less_than: Optional[float] = None
@@ -1046,6 +1048,37 @@ class Notification(BaseModel):
     template_context: Dict[str, Any] = Field(default_factory=dict)
 
 
+class DocumentQuarantine(BaseModel):
+    """When rejected DOCUMENTS fail the run. Only for a contract that reads documents.
+
+    Documents arrive a few at a time, so one blurred photo can be a whole batch: a share alone
+    cannot tell it from a supplier whose layout changed. Both numbers must be met::
+
+        quarantine:
+          documents:
+            fail_above_rejected: 0.5   # more than half rejected
+            over_at_least: 10          # counted over at least 10 documents
+
+    A smaller batch is counted together with the documents of the runs before it. Below the
+    limit the rejected documents wait in quarantine and the run goes on, marked `partial`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    fail_above_rejected: float = Field(
+        default=0.5,
+        ge=0,
+        le=1,
+        description="The run fails when more than this share of the documents (0 to 1) is rejected. "
+        "`1` never fails it.",
+    )
+    over_at_least: int = Field(
+        default=10,
+        ge=1,
+        description="The fewest documents the share is judged on. A smaller batch is counted with the "
+        "most recent documents before it; with too few even then, the run goes on.",
+    )
+
+
 class Quarantine(BaseModel):
     """Quarantine settings and notification routing."""
 
@@ -1057,6 +1090,11 @@ class Quarantine(BaseModel):
     include_error_reason: bool = True
     strict_notifications: bool = True
     fail_on_quarantine: bool = False
+    documents: Optional[DocumentQuarantine] = Field(
+        default=None,
+        description="Only for a contract that reads documents (`extraction`): how many rejected "
+        "documents fail the run. Default: more than half, over at least 10 documents.",
+    )
     notifications_enabled: bool = True
     #: Where rejects are written: a table/file format (``delta``, ``parquet``, ``iceberg``, …)
     #: or ``dlt`` for a database (Postgres, SQL Server, …) through ``dlt_destination``.
@@ -1252,7 +1290,9 @@ class FieldDefinition(BaseModel):
         default_factory=list,
         description="Examples for extraction. Under `provider: document` the FIRST entry is the "
         "field's regex: the printed label then ONE capture group, e.g. "
-        r"`Invoice\s*No\s*[:\t ]*\s*([A-Z]{3}-\d{4})`. Keep amounts and dates `string`; cast in silver.",
+        r"`Invoice\s*No\s*[:\t ]*\s*([A-Z]{3}-\d{4})`. An amount typed `decimal` and a "
+        "date typed `date` are read as a document prints them (`1,250.00`, `2 November 2026`); for "
+        "02/11/2026 see `extraction.date_order`.",
     )
     max_length: Optional[int] = None
     #: Fixed-width sources only (``source.format: fixed_width``): the field's character
@@ -1854,6 +1894,57 @@ class PreprocessingConfig(BaseModel):
     text_output_column: str = "_extracted_text"
 
 
+class LineItemsConfig(BaseModel):
+    """One row per ITEM of a document (an invoice's lines) instead of one row per document."""
+
+    model_config = ConfigDict(extra="forbid")
+    fields: List[str] = Field(
+        ...,
+        min_length=1,
+        description="The output fields read once per item. Every other output field is read once "
+        "per document and repeated on each of its rows.",
+    )
+    number_column: str = Field(
+        "item_number",
+        description="Integer column holding the item's position in its document (1, 2, 3...). With "
+        "the document's path it identifies a row. Declare it in `model.fields`.",
+    )
+
+
+class EscalateConfig(BaseModel):
+    """The model that reads a document LakeLogic's own reader read badly.
+
+    LakeLogic reads every document first (OCR and patterns: no model, no cost). Only a document
+    read below ``below_confidence`` goes to the model; the better reading is kept, and
+    ``_lakelogic_extraction_attempts`` records both::
+
+        extraction:
+          provider: document
+          escalate:
+            provider: xai
+            model: grok-4.5
+            below_confidence: 0.9
+
+    What is still below the bar is decided by a quality rule, as for any extraction."""
+
+    model_config = ConfigDict(extra="allow")
+    provider: str = Field(
+        ..., description="A model provider (openai, anthropic, xai, ...)."
+    )
+    model: str = Field(..., min_length=1, description="The model, named: never `auto`.")
+    below_confidence: float = Field(
+        0.9,
+        gt=0,
+        le=1,
+        description="The share of the contract's fields LakeLogic must find. Below it, the model reads the document.",
+    )
+    send: Literal["auto", "text", "picture"] = Field(
+        "auto",
+        description="`auto`: the picture of a scan or photo when the provider's models read "
+        "pictures, the text of anything else. `text`: OCR text only. `picture`: always the picture.",
+    )
+
+
 class ExtractionConfig(BaseModel):
     """
     LLM extraction configuration for unstructured data processing.
@@ -1896,6 +1987,29 @@ class ExtractionConfig(BaseModel):
     system_prompt: Optional[str] = None
     text_column: Optional[str] = None
     context_columns: List[str] = Field(default_factory=list)
+    line_items: Optional[LineItemsConfig] = Field(
+        None,
+        description="One row per item instead of one per document. Needs a model provider: the "
+        "pattern readers find one value per field. A document with no items keeps one row with "
+        "its item fields empty.",
+    )
+    send: Literal["auto", "text", "picture"] = Field(
+        "text",
+        description="What a model provider is given. `text`: the document's text (OCR for a scan). "
+        "`auto`: the picture of a scan or photo when the provider's models read pictures, the text "
+        "of anything else. `picture`: always the picture.",
+    )
+    date_order: Optional[Literal["day_first", "month_first"]] = Field(
+        None,
+        description="Which way round the documents print a date such as 02/11/2026. Without it such a "
+        "date is left as printed and fails a `date` field's type; a month written as a word, and a "
+        "day above 12, need no order.",
+    )
+    escalate: Optional[EscalateConfig] = Field(
+        None,
+        description="With `provider: document`: the model that reads only the documents "
+        "LakeLogic's own reader read badly.",
+    )
     preprocessing: Optional[PreprocessingConfig] = None
     output_schema: List[FieldDefinition] = Field(default_factory=list)
     # provider: regex — deterministic, offline extraction. Maps each output field

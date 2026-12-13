@@ -46,6 +46,7 @@ story:                                    # optional · the business process, in
 | `definition` | One or two plain sentences a business reader would agree with. |
 | `identifier` | One column name. Optional; when present it is how the map links contracts to the concept. |
 | `also_called` | Other names, including the technical one a rename replaced (`pnr_segment`), so search and older documents still find it. |
+| `conditions.<name>` | A named state of the concept, agreed once for the domain. See [shared conditions](#shared-conditions). |
 | `relationships[].verb` | A plain verb, read `from verb to`: *Rider books Trip*. |
 | `relationships[].cardinality` | `one_to_one`, `one_to_many`, `many_to_one`, `many_to_many`, `unknown`. `unknown` is a real answer — never replace it with a guess. |
 | `story.steps[].kind` | `step` (default), `branch` (an alternative to the steps sharing its `after`), `gap` (a step the business has that no contract records yet). |
@@ -53,6 +54,38 @@ story:                                    # optional · the business process, in
 Validation checks that story step ids are unique, that every `after` names a step in the story, and that every
 `actor` is one of `actors`. `concepts`, `relationships` and `story` are **domain-only**: a `_system.yaml` does not
 declare them.
+
+## Shared conditions
+
+A concept can say what it means for a row to be in a given state. Every contract of the domain then uses the name
+instead of copying the SQL, so a change of policy is one change.
+
+```yaml
+# _domain.yaml
+concepts:
+  Tenancy:
+    definition: An agreement to rent one home.
+    identifier: tenancy_ref
+    conditions:
+      active:
+        description: Started, and not ended.
+        dataset: tenancies                  # the table whose columns the SQL reads
+        key: tenancy_ref                    # what other datasets refer to it by; default: identifier
+        sql: start_date <= CURRENT_DATE AND (end_date IS NULL OR end_date >= CURRENT_DATE)
+```
+
+```yaml
+# repairs.yaml
+quality:
+  row_rules:
+    - name: open_repair_is_for_active_tenancy
+      sql: status <> 'open' OR meets('Tenancy.active')
+```
+
+`sql` is one true or false test of a row: no `SELECT`, no counting, no other condition. In a contract of another
+dataset, `meets` is true when the row's reference finds a row that meets it; a row with no reference, or one that finds
+nothing, does not. Where that column has another name, say so: `meets('Tenancy.active', 'tenant_ref')`. A name that is
+not defined is an error in that rule, never a pass.
 
 ## Referencing a concept from a contract
 

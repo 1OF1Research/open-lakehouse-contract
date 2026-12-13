@@ -87,6 +87,7 @@ nav:
       - Compliance: reference/compliance.md
       - Transformation: reference/transformation.md
       - External Logic (Spark / notebooks): reference/external-logic.md
+      - Record Matching & Golden Record: reference/matching.md
       - Materialization & Storage: reference/materialization.md
       - Server & Output: reference/server.md
       - Lineage: reference/lineage.md

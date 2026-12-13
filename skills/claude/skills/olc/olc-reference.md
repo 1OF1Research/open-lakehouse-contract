@@ -1,6 +1,6 @@
 # Open Lakehouse Contract — format reference
 
-Generated from `schema/open-lakehouse-contract.schema.json` (sha `81065e7b1682`). Do not
+Generated from `schema/open-lakehouse-contract.schema.json` (sha `25e31f302031`). Do not
 edit by hand: run `python scripts/generate_reference.py`. When writing or changing a
 contract, use ONLY the keys below, then validate with `olc validate <path>`.
 
@@ -18,7 +18,7 @@ quality:
   dataset_rules:                         # `unique` is a DATASET rule, never a row rule
     - unique: email                      # one column
     - unique: [order_id, line_no]        # composite key
-    - unique: {field: email, severity: warning}      # mapping: exactly one of
+    - unique: {field: email, severity: medium}      # mapping: exactly one of
     - {name: sku_unique, unique: sku}                #   field | columns; labels
                                                      #   (name, severity, category,
                                                      #   description) beside or inside
@@ -43,7 +43,7 @@ quality:
       category: validity           # completeness | uniqueness | validity | consistency | accuracy
       description: Fares are never negative
       sql: "fare_amount >= 0"
-      severity: error
+      severity: high
   dataset_rules:                   # checked once per run, over the whole dataset
     - unique: trip_id
     - row_count_between: {min: 1}
@@ -169,6 +169,8 @@ model:
 | `materialization` | Materialization (nullable) |  |
 | `logic` | string (nullable) |  |
 | `external_logic` | ExternalLogic (nullable) |  |
+| `match` | MatchConfig (nullable) | Find the records, across tables, that are the same person, supplier or thing. Produces one row per record with its permanent id. |
+| `golden_record` | GoldenRecordConfig (nullable) | One row per permanent id, each value from the most trusted system that has it. Reads the output of a `match` contract. |
 | `observatory` | object (free-form) (nullable) |  |
 | `extraction` | ExtractionConfig (nullable) |  |
 | `upstream` | list[string] |  |
@@ -387,6 +389,40 @@ External logic hook for advanced processing.
 
 Unknown keys rejected.
 
+## MatchConfig
+
+Which records are the same person or thing.
+
+| key | type | notes |
+|---|---|---|
+| `name` | string | **required** · What is matched, such as `person`. |
+| `method` | "exact" \| "rules" \| "splink" | **required** · `exact`: both sides share a reliable id. `rules`: points you set. `splink`: weights learned from the data. |
+| `source_name` | string | **required** · The name this contract's own source is recorded under, such as `silver_resident`. Permanent: changing it makes every record of that table new. |
+| `key` | string | **required** · The column that identifies a record in this contract's source. |
+| `with` | list[string \| MatchTable] | The other tables, by their name in `links`. Leave out to find repeats inside one table. |
+| `on` | list[string] | `exact` only. The shared id column(s). |
+| `compare` | list[MatchField] |  |
+| `only_compare_when_same` | list[string \| list[string]] | Two records are compared when ANY entry agrees. An entry that is a list needs all of its fields to agree. |
+| `never_accept_when` | list[MatchGuard] | Pairs that go to a person however high they score. Required when a `person_name` is compared, because relatives share a surname and an address. |
+| `accept_at` | number (nullable) | Join automatically at this score. `rules`: 0 to 100. `splink`: 0 to 1. |
+| `review_at` | number (nullable) | Ask a person from this score. |
+| `model` | string (nullable) | `splink` only. The approved, saved weights. |
+| `id_column` | string (nullable) | The permanent id column. Default `<name>_id`. |
+
+Unknown keys rejected.
+
+## GoldenRecordConfig
+
+One row per permanent id, read from a ``match`` contract's output.
+
+| key | type | notes |
+|---|---|---|
+| `key` | string | **required** · The permanent id column, such as `person_id`. |
+| `sources` | list[string] | **required** · The systems in the order they are trusted, by the names the match recorded. Each field takes the first one that has a value. |
+| `prefer` | map[string → list[string]] | A different order for one field. Systems left out follow in the usual order. |
+
+Unknown keys rejected.
+
 ## ExtractionConfig
 
 LLM extraction configuration for unstructured data processing.
@@ -402,6 +438,10 @@ LLM extraction configuration for unstructured data processing.
 | `system_prompt` | string (nullable) |  |
 | `text_column` | string (nullable) |  |
 | `context_columns` | list[string] |  |
+| `line_items` | LineItemsConfig (nullable) | One row per item instead of one per document. Needs a model provider: the pattern readers find one value per field. A document with no items keeps one row with its item fields empty. |
+| `send` | "auto" \| "text" \| "picture" | default `"text"` · What a model provider is given. `text`: the document's text (OCR for a scan). `auto`: the picture of a scan or photo when the provider's models read pictures, the text of anything else. `picture`: always the picture. |
+| `date_order` | "day_first" \| "month_first" (nullable) | Which way round the documents print a date such as 02/11/2026. Without it such a date is left as printed and fails a `date` field's type; a month written as a word, and a day above 12, need no order. |
+| `escalate` | EscalateConfig (nullable) | With `provider: document`: the model that reads only the documents LakeLogic's own reader read badly. |
 | `preprocessing` | PreprocessingConfig (nullable) |  |
 | `output_schema` | list[FieldDefinition] |  |
 | `patterns` | map[string → string] (nullable) | field -> regex with ONE capture group, for `provider: document` / `regex`. Wins over a field's `extraction_examples`. |
@@ -578,6 +618,7 @@ Quarantine settings and notification routing.
 | `include_error_reason` | boolean | default `true` |
 | `strict_notifications` | boolean | default `true` |
 | `fail_on_quarantine` | boolean | default `false` |
+| `documents` | DocumentQuarantine (nullable) | Only for a contract that reads documents (`extraction`): how many rejected documents fail the run. Default: more than half, over at least 10 documents. |
 | `notifications_enabled` | boolean | default `true` |
 | `format` | string (nullable) |  |
 | `write_mode` | string | default `"append"` |
@@ -659,7 +700,7 @@ Schema field definition.
 | `masking_format` | string (nullable) |  |
 | `pii_vault` | string (nullable) |  |
 | `extraction_task` | string (nullable) | What extraction fills this field from. `metadata`: a labelled value read with a regex (the first `extraction_examples` entry) under `provider: document` or `regex`. |
-| `extraction_examples` | list[string] | Examples for extraction. Under `provider: document` the FIRST entry is the field's regex: the printed label then ONE capture group, e.g. `Invoice\s*No\s*[:\t ]*\s*([A-Z]{3}-\d{4})`. Keep amounts and dates `string`; cast in silver. |
+| `extraction_examples` | list[string] | Examples for extraction. Under `provider: document` the FIRST entry is the field's regex: the printed label then ONE capture group, e.g. `Invoice\s*No\s*[:\t ]*\s*([A-Z]{3}-\d{4})`. An amount typed `decimal` and a date typed `date` are read as a document prints them (`1,250.00`, `2 November 2026`); for 02/11/2026 see `extraction.date_order`. |
 | `max_length` | integer (nullable) |  |
 | `range` | list[integer] (nullable) |  |
 
@@ -1077,6 +1118,67 @@ How ``format: database`` writes a batch.
 
 Unknown keys rejected.
 
+## MatchTable
+
+Another table whose records are matched: one of the contract's ``links``.
+
+| key | type | notes |
+|---|---|---|
+| `link` | string | **required** · The name of an entry in `links`. |
+| `key` | string (nullable) | The column that identifies a record here. Default: the same column as `match.key`. |
+| `fields` | map[string → string] | Where this table names a column differently: `{first_name: given_name}`. |
+
+Unknown keys rejected.
+
+## MatchField
+
+One field to compare, and how.
+
+| key | type | notes |
+|---|---|---|
+| `field` | string | **required** |
+| `using` | "exact" \| "similar_text" \| "person_name" \| "date" | default `"exact"` · `exact`: same or not. `similar_text`: word order and small differences forgiven (company names). `person_name`: misspellings and initials forgiven. `date`: day and month swapped, or one digit wrong, earns part of the points. |
+| `points` | number (nullable) | `rules` only. The points of all fields add up to 100. |
+| `ignore` | list[string] | `similar_text` only. Words that say nothing, such as `ltd`. |
+
+Unknown keys rejected.
+
+## MatchGuard
+
+A pair that breaks a guard is never joined automatically, whatever it scored.
+
+| key | type | notes |
+|---|---|---|
+| `field` | string | **required** · One of the fields in `compare`. |
+| `is` | "different" \| "clearly_different" (nullable) | `different`: both filled in and not the same. `clearly_different`: more than a misspelling or an initial apart. |
+| `years_apart` | integer (nullable) | Dates this many years or more apart. |
+
+Unknown keys rejected.
+
+## LineItemsConfig
+
+One row per ITEM of a document (an invoice's lines) instead of one row per document.
+
+| key | type | notes |
+|---|---|---|
+| `fields` | list[string] | **required** · The output fields read once per item. Every other output field is read once per document and repeated on each of its rows. |
+| `number_column` | string | default `"item_number"` · Integer column holding the item's position in its document (1, 2, 3...). With the document's path it identifies a row. Declare it in `model.fields`. |
+
+Unknown keys rejected.
+
+## EscalateConfig
+
+The model that reads a document LakeLogic's own reader read badly.
+
+| key | type | notes |
+|---|---|---|
+| `provider` | string | **required** · A model provider (openai, anthropic, xai, ...). |
+| `model` | string | **required** · The model, named: never `auto`. |
+| `below_confidence` | number | default `0.9` · The share of the contract's fields LakeLogic must find. Below it, the model reads the document. |
+| `send` | "auto" \| "text" \| "picture" | default `"auto"` · `auto`: the picture of a scan or photo when the provider's models read pictures, the text of anything else. `text`: OCR text only. `picture`: always the picture. |
+
+Unknown keys rejected.
+
 ## PreprocessingConfig
 
 Preprocessing pipeline for raw unstructured files before LLM extraction.
@@ -1128,7 +1230,7 @@ Row-level or dataset-level quality rule.
 | `sql` | string | **required** |
 | `category` | string (nullable) |  |
 | `description` | string (nullable) |  |
-| `severity` | string | default `"error"` |
+| `severity` | string | default `"high"` |
 | `phase` | string | default `"pre"` |
 | `must_be_between` | list[number] (nullable) |  |
 | `must_be_less_than` | number (nullable) |  |
@@ -1204,7 +1306,7 @@ No two rows may share the value(s) of the named column(s).
 |---|---|---|
 | `unique` | string \| list[string] \| UniqueRuleSpec | **required** |
 | `name` | string (nullable) | Rule name; default `<columns>_unique`. |
-| `severity` | string (nullable) | error (default) \| warning \| info. |
+| `severity` | string (nullable) | critical \| high (default) \| medium \| low. error, warning and info are read as high, medium and low. |
 | `category` | string (nullable) | Defaults to `uniqueness`. |
 | `description` | string (nullable) |  |
 
@@ -1568,6 +1670,17 @@ Row count SLO for individual contracts.
 
 Unknown keys rejected.
 
+## DocumentQuarantine
+
+When rejected DOCUMENTS fail the run.
+
+| key | type | notes |
+|---|---|---|
+| `fail_above_rejected` | number | default `0.5` · The run fails when more than this share of the documents (0 to 1) is rejected. `1` never fails it. |
+| `over_at_least` | integer | default `10` · The fewest documents the share is judged on. A smaller batch is counted with the most recent documents before it; with too few even then, the run goes on. |
+
+Unknown keys rejected.
+
 ## Notification
 
 Notification channel configuration.
@@ -1599,7 +1712,7 @@ Declaration of a foreign-key relationship on a field.
 |---|---|---|
 | `contract` | string | **required** |
 | `column` | string | **required** |
-| `severity` | string | default `"error"` |
+| `severity` | string | default `"high"` |
 
 Unknown keys rejected.
 
@@ -1654,7 +1767,7 @@ The mapping form of a ``unique`` rule: exactly one of ``field`` (one column) or 
 | `field` | string (nullable) | One column that must be unique. |
 | `columns` | list[string] (nullable) | Columns whose combination must be unique (a composite key). `fields` is accepted as an alias. |
 | `name` | string (nullable) | Rule name; default `<columns>_unique`. |
-| `severity` | string (nullable) | error (default) \| warning \| info. |
+| `severity` | string (nullable) | critical \| high (default) \| medium \| low. error, warning and info are read as high, medium and low. |
 | `category` | string (nullable) | Defaults to `uniqueness`. |
 | `description` | string (nullable) |  |
 | `fields` | list[string] (nullable) | Columns whose combination must be unique (a composite key). `fields` is accepted as an alias. |

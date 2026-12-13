@@ -39,6 +39,7 @@ from olc.models._nested import (
     UpstreamSource,
 )
 from olc.models._strict_keys import collect_unknown_nested_keys
+from olc.models.matching import GoldenRecordConfig, MatchConfig, matching_problems
 from olc.models.metrics import Metric, metric_problems
 
 # Full SemVer 2.0.0 (major.minor.patch with optional -prerelease / +build).
@@ -190,6 +191,16 @@ class OLCContractV1(BaseModel):
     materialization: Optional[Materialization] = None
     logic: Optional[str] = None
     external_logic: Optional[ExternalLogic] = None
+    match: Optional[MatchConfig] = Field(
+        None,
+        description="Find the records, across tables, that are the same person, supplier or thing. "
+        "Produces one row per record with its permanent id.",
+    )
+    golden_record: Optional[GoldenRecordConfig] = Field(
+        None,
+        description="One row per permanent id, each value from the most trusted system that has it. "
+        "Reads the output of a `match` contract.",
+    )
     observatory: Optional[Dict[str, Any]] = None
     extraction: Optional[ExtractionConfig] = None
     upstream: List[str] = Field(default_factory=list)
@@ -221,6 +232,23 @@ class OLCContractV1(BaseModel):
         description="Declared metrics: what this gold table's numbers mean, e.g. `Revenue = "
         "SUM(gross_revenue_amount)`. Expressions name only this contract's columns and metrics.",
     )
+
+    @model_validator(mode="after")
+    def _document_quarantine_needs_documents(self) -> "OLCContractV1":
+        """``quarantine.documents`` counts documents, so it means nothing where none are read."""
+        if self.quarantine and self.quarantine.documents and not self.extraction:
+            raise ValueError(
+                "quarantine.documents is only for a contract that reads documents: it has no `extraction`"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _matching_can_run(self) -> "OLCContractV1":
+        """A `match` or `golden_record` block names only columns and links this contract has."""
+        problems = matching_problems(self)
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
 
     @model_validator(mode="after")
     def _metrics_name_only_this_contract(self) -> "OLCContractV1":

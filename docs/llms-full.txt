@@ -1839,7 +1839,7 @@ email NOT LIKE '%@temp-mail.%' AND email NOT LIKE '%@disposable.%'
 - name: email_domain_valid
   sql: "email NOT LIKE '%@temp-mail.%' AND email NOT LIKE '%@disposable.%'"
   category: validity
-  severity: error            # error (quarantine) | warning (log, keep) | info
+  severity: high             # critical | high (default) | medium | low
   phase: pre                 # pre = source columns · post = derived columns
 ```
 
@@ -1851,7 +1851,7 @@ email IS NOT NULL
 ```yaml
 - not_null: email                                    # simple
 - not_null: { fields: [email, status, created_at] }  # many
-- not_null: { field: customer_id, name: customer_id_required, severity: error }
+- not_null: { field: customer_id, name: customer_id_required, severity: high }
 ```
 
 ### `accepted_values`
@@ -1913,7 +1913,7 @@ Any `QualityRule` can attach numeric bounds instead of writing the comparison in
 |---|---|
 | `name` **(req)** | Rule identifier (shown in quarantine + logs). |
 | `sql` **(req)** | Boolean predicate; row passes when true. |
-| `severity` | `error` (quarantine) · `warning` (log, keep row) · `info` (log only). |
+| `severity` | How much the rule matters: `critical`, `high` (the default), `medium` or `low`. A row that breaks the rule is quarantined at every level. `error`, `warning` and `info` are older words for high, medium and low, and are still read. |
 | `category` | Free-form tag (validity, completeness, consistency…). |
 | `description` | Human explanation, surfaced on failure. |
 | `phase` | `pre` (source columns) or `post` (derived columns) — see [Execution Order](execution-order.md). |
@@ -1927,8 +1927,8 @@ A dataset rule is an **aggregate** SQL assertion over the whole good dataset —
 
 **Enforcement — what a failing dataset rule does:**
 
-- `severity: error | warning | info` — `error` fails the rule; `warning` / `info` log only.
-- `fail_pipeline_on_dataset_error: true` (on the `quality` block) — a failed error-severity dataset rule **aborts the whole run**, so a bad aggregate never publishes.
+- `severity: critical | high | medium | low` — how much the rule matters. A failed rule is reported at every level.
+- `fail_pipeline_on_dataset_error: true` (on the `quality` block) — a failed dataset rule, at any severity, **aborts the whole run**, so a bad aggregate never publishes.
 - `must_be_between` / `must_be_greater_than` / `must_be_less_than` — bound the scalar the rule's SQL returns (else the SQL should return a boolean).
 - **NULL result:** a rule whose `WHERE` matches no rows (`SELECT SUM(amount) FROM source WHERE amount < 0` on a clean batch) **passes** — nothing broke it. Rows that match but still give NULL **fail**: the value is unmeasured, not fine.
 - `on_dataset_failure: quarantine` + `quarantine_scope: [symbol]` — set aside only the failing groups; the rest is written. A NULL (or NaN) scope value is a group of its own.
@@ -1953,8 +1953,8 @@ SELECT COUNT(*) = COUNT(DISTINCT customer_id) FROM source
 ```yaml
 - unique: customer_id                              # one column
 - unique: [order_id, line_no]                      # composite key
-- unique: { field: email, name: email_unique, severity: error }
-- { name: sku_unique, unique: sku, severity: warning }
+- unique: { field: email, name: email_unique, severity: high }
+- { name: sku_unique, unique: sku, severity: medium }
 ```
 
 A **dataset** rule: write it under `dataset_rules`, never `row_rules`. The mapping form takes
@@ -2000,7 +2000,7 @@ Dataset rules are how you encode data-quality SLOs as **gates** — checked ever
 SELECT COUNT(*) BETWEEN 8000 AND 40000 FROM source
 ```
 ```yaml
-- row_count_between: { min: 8000, max: 40000, category: completeness, severity: error }
+- row_count_between: { min: 8000, max: 40000, category: completeness, severity: high }
 ```
 
 ### Volume drop vs a rolling baseline — silent-stall detection
@@ -2018,7 +2018,7 @@ quality:
     - name: volume_not_dropped
       sql: "SELECT COUNT(*) * 1.0 / (SELECT avg_daily_rows FROM volume_baseline) FROM source"
       must_be_greater_than: 0.70          # today ≥ 70% of the 30-day average
-      severity: error
+      severity: high
       category: volume
 ```
 
@@ -2030,7 +2030,7 @@ quality:
 SELECT COUNT(*) FILTER (WHERE customer_email IS NULL) * 1.0 / COUNT(*) <= 0.02 FROM source
 ```
 ```yaml
-- null_ratio: { field: customer_email, max: 0.02, severity: error, category: completeness }
+- null_ratio: { field: customer_email, max: 0.02, severity: high, category: completeness }
 ```
 
 ### Financial reconciliation — the numbers must tie out
@@ -2044,7 +2044,7 @@ SELECT ABS(SUM(net_amount) - SUM(gross_amount - fee_amount - refund_amount)) FRO
 - name: revenue_reconciles
   sql: "SELECT ABS(SUM(net_amount) - SUM(gross_amount - fee_amount - refund_amount)) FROM source"
   must_be_less_than: 0.01                 # penny tolerance
-  severity: error
+  severity: high
   category: reconciliation
 ```
 
@@ -2058,7 +2058,7 @@ SELECT max(event_time) >= current_timestamp - INTERVAL 24 HOUR FROM source
 ```yaml
 - name: data_is_fresh
   sql: "SELECT max(event_time) >= current_timestamp - INTERVAL 24 HOUR FROM source"
-  severity: error
+  severity: high
   category: timeliness
 ```
 
@@ -2078,7 +2078,7 @@ quality:
     - name: no_orphan_facts
       sql: "SELECT COUNT(*) FILTER (WHERE d.driver_id IS NULL) FROM source f LEFT JOIN dim_driver d ON f.driver_id = d.driver_id"
       must_be_less_than: 1
-      severity: error
+      severity: high
       category: integrity
 ```
 
@@ -2095,7 +2095,7 @@ SELECT max(city_share) FROM (
 - name: city_distribution_sane
   sql: "SELECT max(city_share) FROM (SELECT COUNT(*) * 1.0 / SUM(COUNT(*)) OVER () AS city_share FROM source GROUP BY city_code)"
   must_be_less_than: 0.60
-  severity: warning
+  severity: medium
   category: distribution
 ```
 
@@ -2175,11 +2175,18 @@ pre-transforms → PRE quality rules → good/bad split → post-transforms → 
 
 ## Severity
 
-| Severity | Behaviour |
+Severity says how much a rule matters. It does not change what happens to the row: a row that breaks any rule is quarantined, so someone can investigate it.
+
+| Severity | Use it for |
 |---|---|
-| `error` | Quarantine the row (default) — bad data never reaches downstream. |
-| `warning` | Log the issue, keep the row — data flows, team is alerted. |
-| `info` | Log only, no action — observability. |
+| `critical` | The rules that matter most. |
+| `high` | Rules the data must normally meet (default). |
+| `medium` | Rules worth fixing, but less urgent. |
+| `low` | Minor issues to keep an eye on. |
+
+A domain can set a different pass mark for each level in `slo.quality.by_severity`.
+
+`error`, `warning` and `info` are older words for high, medium and low, and are still read.
 
 ---
 
@@ -2208,6 +2215,7 @@ quarantine:
 | `write_mode` | How rows are written (append/overwrite). |
 | `include_error_reason` | Attach the failing rule name + reason to each row. |
 | `fail_on_quarantine` | Escalate: any quarantined row aborts the run. |
+| `documents` | Only for a contract that reads documents (`extraction`): `fail_above_rejected` (default `0.5`) over `over_at_least` documents (default `10`). One poor scan leaves the run `partial`; most documents rejected, as after a supplier changes its layout, fails it. A smaller batch is counted with the documents before it. |
 | `notifications_enabled` / `strict_notifications` | Emit alerts on quarantine events. |
 | `notifications` | A list of `Notification` targets — see **[Notifications](notifications.md)**. |
 
@@ -2888,6 +2896,146 @@ The compute is pluggable; the governance is the invariant.
 - [Transformation](transformation.md) — the SQL-first, declarative ops (prefer these).
 - [Materialization & Storage](materialization.md) — how the output is written and converged.
 - [What is OLC? → Scope & non-goals](../concepts/what-is-olc.md#scope-and-non-goals) — why heavy compute is *referenced*, not reinvented.
+
+
+================================================================================
+# Reference: Record Matching & Golden Record
+Source: https://olc.lakelogic.io/reference/matching.html
+================================================================================
+
+# Record matching and the golden record
+
+Two systems hold the same person under different ids, and one of them has the name misspelt. `match` finds which records belong together. `golden_record` then builds one row per person.
+
+They are two contracts, because they produce two tables:
+
+| Contract | Block | One row is |
+|---|---|---|
+| `gold_person_link` | `match` | One source record, and the permanent id it belongs to |
+| `gold_person` | `golden_record` | One person, each value from the most trusted system that has it |
+
+Both read clean Silver tables and belong in Gold. Facts join through the link table, so run it before them.
+
+## Choose a method
+
+| Your data | `method` |
+|---|---|
+| Both sides share a reliable id | `exact` |
+| A small table, or one or two fields to compare | `rules`: you set the points |
+| People or companies, three or more fields, plenty of varied records | `splink`: weights learned from the data |
+
+There is no fallback from one method to another. They score differently, so a silent switch could join different people.
+
+## `rules`
+
+```yaml
+version: 1.0.0
+info: {title: Person link, target_layer: gold}
+source: {type: table, path: "table:silver_resident"}
+links:
+  - {name: silver_elector, type: table, table: silver_elector}
+match:
+  name: person
+  method: rules
+  source_name: silver_resident
+  key: resident_id
+  with:
+    - {link: silver_elector, key: elector_id, fields: {first_name: given_name}}
+  compare:                                   # points add up to 100
+    - {field: date_of_birth, using: date, points: 40}
+    - {field: last_name, using: person_name, points: 25}
+    - {field: first_name, using: person_name, points: 20}
+    - {field: uprn, using: exact, points: 15}
+  only_compare_when_same: [date_of_birth, uprn, [first_name, last_name]]
+  never_accept_when:
+    - {field: first_name, is: clearly_different}
+    - {field: date_of_birth, years_apart: 10}
+  accept_at: 90
+  review_at: 75
+materialization: {strategy: overwrite, format: delta}
+model:
+  fields:
+    - {name: person_id, type: string}
+    - {name: record_source, type: string}
+    - {name: record_key, type: string}
+    - {name: match_result, type: string}
+    - {name: first_name, type: string, pii: true}
+    - {name: last_name, type: string, pii: true}
+    - {name: date_of_birth, type: date, pii: true}
+    - {name: uprn, type: string}
+```
+
+| Key | Meaning |
+|---|---|
+| `source_name` | The name this contract's own records are stored under. Permanent. |
+| `key` | The column that identifies a record. Must be filled in and unique. |
+| `with` | The other tables, by their `links` name. Leave it out to find repeats inside one table. |
+| `compare` | What to compare and how: `exact`, `similar_text`, `person_name`, `date`. |
+| `only_compare_when_same` | Two records are compared when **any** entry agrees. Keeps a large table fast. |
+| `never_accept_when` | Pairs that always go to a person. Required when a `person_name` is compared: relatives share a surname and an address. |
+| `accept_at`, `review_at` | Join at this score; ask a person from this score. |
+
+## `exact`
+
+```yaml
+match:
+  name: property
+  method: exact
+  source_name: silver_repair
+  key: repair_id
+  with: [{link: silver_property, key: property_id}]
+  on: [uprn]
+```
+
+## `splink`
+
+As `rules`, with three differences: no `points`, limits between 0 and 1, and `model`, the name of the approved weights. A run never learns new weights.
+
+## What each record becomes
+
+| `match_result` | Meaning |
+|---|---|
+| `matched` | Joined to at least one other record |
+| `review` | Close to another record; kept apart until a person decides |
+| `not_matched` | No record is close enough. It still gets its own id. |
+| `not_compared` | Every field that would find a candidate is empty |
+
+No match is **not** a quality failure, so nothing is quarantined for it.
+
+## The golden record
+
+```yaml
+source: {type: table, path: "table:gold_person_link"}
+golden_record:
+  key: person_id
+  sources: [silver_resident, silver_elector]     # most trusted first
+  prefer:
+    last_name: [silver_elector]                  # a different order for one field
+materialization: {strategy: overwrite, format: delta}
+```
+
+Each column in `model.fields` takes the first value that is filled in, in the order of trust.
+
+## Erasure and retention
+
+LakeLogic Core clears an erased person's record from the link table, the golden record, and the reasons, answers and ids kept beside the run log. Mark names and contact fields with `pii: true`, or there is nothing for it to clear in the first two.
+
+Only the record the request names is erased. Records matched to it in other systems are counted in the log, because a match can be wrong: make a request for each one, or make one request by the permanent id.
+
+```yaml
+compliance:
+  retention: {period: P2Y}
+```
+
+On the matching contract, this removes matching history older than the period on each run. The ids and answers still in force are kept.
+
+## What the validator refuses
+
+- A key that does not belong to the method, or points that do not add up to 100.
+- `review_at` above `accept_at`.
+- `splink` without a `model`.
+- A person's name compared without a guard.
+- `source.load_mode` other than `full`, or a `materialization.strategy` other than `overwrite`. A new record must be compared with every record, and a record can move between ids.
 
 
 ================================================================================
@@ -3572,6 +3720,7 @@ story:                                    # optional · the business process, in
 | `definition` | One or two plain sentences a business reader would agree with. |
 | `identifier` | One column name. Optional; when present it is how the map links contracts to the concept. |
 | `also_called` | Other names, including the technical one a rename replaced (`pnr_segment`), so search and older documents still find it. |
+| `conditions.<name>` | A named state of the concept, agreed once for the domain. See [shared conditions](#shared-conditions). |
 | `relationships[].verb` | A plain verb, read `from verb to`: *Rider books Trip*. |
 | `relationships[].cardinality` | `one_to_one`, `one_to_many`, `many_to_one`, `many_to_many`, `unknown`. `unknown` is a real answer — never replace it with a guess. |
 | `story.steps[].kind` | `step` (default), `branch` (an alternative to the steps sharing its `after`), `gap` (a step the business has that no contract records yet). |
@@ -3579,6 +3728,38 @@ story:                                    # optional · the business process, in
 Validation checks that story step ids are unique, that every `after` names a step in the story, and that every
 `actor` is one of `actors`. `concepts`, `relationships` and `story` are **domain-only**: a `_system.yaml` does not
 declare them.
+
+## Shared conditions
+
+A concept can say what it means for a row to be in a given state. Every contract of the domain then uses the name
+instead of copying the SQL, so a change of policy is one change.
+
+```yaml
+# _domain.yaml
+concepts:
+  Tenancy:
+    definition: An agreement to rent one home.
+    identifier: tenancy_ref
+    conditions:
+      active:
+        description: Started, and not ended.
+        dataset: tenancies                  # the table whose columns the SQL reads
+        key: tenancy_ref                    # what other datasets refer to it by; default: identifier
+        sql: start_date <= CURRENT_DATE AND (end_date IS NULL OR end_date >= CURRENT_DATE)
+```
+
+```yaml
+# repairs.yaml
+quality:
+  row_rules:
+    - name: open_repair_is_for_active_tenancy
+      sql: status <> 'open' OR meets('Tenancy.active')
+```
+
+`sql` is one true or false test of a row: no `SELECT`, no counting, no other condition. In a contract of another
+dataset, `meets` is true when the row's reference finds a row that meets it; a row with no reference, or one that finds
+nothing, does not. Where that column has another name, say so: `meets('Tenancy.active', 'tenant_ref')`. A name that is
+not defined is an error in that rule, never a pass.
 
 ## Referencing a concept from a contract
 

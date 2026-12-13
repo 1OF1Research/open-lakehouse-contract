@@ -216,3 +216,13 @@ class DomainStoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_a_concept_holds_shared_conditions_and_an_empty_block_is_none():
+    from olc.models.registry_v1 import BusinessConcept
+
+    concept = BusinessConcept.model_validate(
+        {"conditions": {"active": {"sql": "end_date IS NULL", "dataset": "tenancies"}}}
+    )
+    assert concept.conditions["active"].dataset == "tenancies"
+    assert BusinessConcept.model_validate({"conditions": None}).conditions == {}

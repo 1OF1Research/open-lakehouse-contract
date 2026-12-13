@@ -39,7 +39,7 @@ email NOT LIKE '%@temp-mail.%' AND email NOT LIKE '%@disposable.%'
 - name: email_domain_valid
   sql: "email NOT LIKE '%@temp-mail.%' AND email NOT LIKE '%@disposable.%'"
   category: validity
-  severity: error            # error (quarantine) | warning (log, keep) | info
+  severity: high             # critical | high (default) | medium | low
   phase: pre                 # pre = source columns · post = derived columns
 ```
 
@@ -51,7 +51,7 @@ email IS NOT NULL
 ```yaml
 - not_null: email                                    # simple
 - not_null: { fields: [email, status, created_at] }  # many
-- not_null: { field: customer_id, name: customer_id_required, severity: error }
+- not_null: { field: customer_id, name: customer_id_required, severity: high }
 ```
 
 ### `accepted_values`
@@ -113,7 +113,7 @@ Any `QualityRule` can attach numeric bounds instead of writing the comparison in
 |---|---|
 | `name` **(req)** | Rule identifier (shown in quarantine + logs). |
 | `sql` **(req)** | Boolean predicate; row passes when true. |
-| `severity` | `error` (quarantine) · `warning` (log, keep row) · `info` (log only). |
+| `severity` | How much the rule matters: `critical`, `high` (the default), `medium` or `low`. A row that breaks the rule is quarantined at every level. `error`, `warning` and `info` are older words for high, medium and low, and are still read. |
 | `category` | Free-form tag (validity, completeness, consistency…). |
 | `description` | Human explanation, surfaced on failure. |
 | `phase` | `pre` (source columns) or `post` (derived columns) — see [Execution Order](execution-order.md). |
@@ -127,8 +127,8 @@ A dataset rule is an **aggregate** SQL assertion over the whole good dataset —
 
 **Enforcement — what a failing dataset rule does:**
 
-- `severity: error | warning | info` — `error` fails the rule; `warning` / `info` log only.
-- `fail_pipeline_on_dataset_error: true` (on the `quality` block) — a failed error-severity dataset rule **aborts the whole run**, so a bad aggregate never publishes.
+- `severity: critical | high | medium | low` — how much the rule matters. A failed rule is reported at every level.
+- `fail_pipeline_on_dataset_error: true` (on the `quality` block) — a failed dataset rule, at any severity, **aborts the whole run**, so a bad aggregate never publishes.
 - `must_be_between` / `must_be_greater_than` / `must_be_less_than` — bound the scalar the rule's SQL returns (else the SQL should return a boolean).
 - **NULL result:** a rule whose `WHERE` matches no rows (`SELECT SUM(amount) FROM source WHERE amount < 0` on a clean batch) **passes** — nothing broke it. Rows that match but still give NULL **fail**: the value is unmeasured, not fine.
 - `on_dataset_failure: quarantine` + `quarantine_scope: [symbol]` — set aside only the failing groups; the rest is written. A NULL (or NaN) scope value is a group of its own.
@@ -153,8 +153,8 @@ SELECT COUNT(*) = COUNT(DISTINCT customer_id) FROM source
 ```yaml
 - unique: customer_id                              # one column
 - unique: [order_id, line_no]                      # composite key
-- unique: { field: email, name: email_unique, severity: error }
-- { name: sku_unique, unique: sku, severity: warning }
+- unique: { field: email, name: email_unique, severity: high }
+- { name: sku_unique, unique: sku, severity: medium }
 ```
 
 A **dataset** rule: write it under `dataset_rules`, never `row_rules`. The mapping form takes
@@ -200,7 +200,7 @@ Dataset rules are how you encode data-quality SLOs as **gates** — checked ever
 SELECT COUNT(*) BETWEEN 8000 AND 40000 FROM source
 ```
 ```yaml
-- row_count_between: { min: 8000, max: 40000, category: completeness, severity: error }
+- row_count_between: { min: 8000, max: 40000, category: completeness, severity: high }
 ```
 
 ### Volume drop vs a rolling baseline — silent-stall detection
@@ -218,7 +218,7 @@ quality:
     - name: volume_not_dropped
       sql: "SELECT COUNT(*) * 1.0 / (SELECT avg_daily_rows FROM volume_baseline) FROM source"
       must_be_greater_than: 0.70          # today ≥ 70% of the 30-day average
-      severity: error
+      severity: high
       category: volume
 ```
 
@@ -230,7 +230,7 @@ quality:
 SELECT COUNT(*) FILTER (WHERE customer_email IS NULL) * 1.0 / COUNT(*) <= 0.02 FROM source
 ```
 ```yaml
-- null_ratio: { field: customer_email, max: 0.02, severity: error, category: completeness }
+- null_ratio: { field: customer_email, max: 0.02, severity: high, category: completeness }
 ```
 
 ### Financial reconciliation — the numbers must tie out
@@ -244,7 +244,7 @@ SELECT ABS(SUM(net_amount) - SUM(gross_amount - fee_amount - refund_amount)) FRO
 - name: revenue_reconciles
   sql: "SELECT ABS(SUM(net_amount) - SUM(gross_amount - fee_amount - refund_amount)) FROM source"
   must_be_less_than: 0.01                 # penny tolerance
-  severity: error
+  severity: high
   category: reconciliation
 ```
 
@@ -258,7 +258,7 @@ SELECT max(event_time) >= current_timestamp - INTERVAL 24 HOUR FROM source
 ```yaml
 - name: data_is_fresh
   sql: "SELECT max(event_time) >= current_timestamp - INTERVAL 24 HOUR FROM source"
-  severity: error
+  severity: high
   category: timeliness
 ```
 
@@ -278,7 +278,7 @@ quality:
     - name: no_orphan_facts
       sql: "SELECT COUNT(*) FILTER (WHERE d.driver_id IS NULL) FROM source f LEFT JOIN dim_driver d ON f.driver_id = d.driver_id"
       must_be_less_than: 1
-      severity: error
+      severity: high
       category: integrity
 ```
 
@@ -295,7 +295,7 @@ SELECT max(city_share) FROM (
 - name: city_distribution_sane
   sql: "SELECT max(city_share) FROM (SELECT COUNT(*) * 1.0 / SUM(COUNT(*)) OVER () AS city_share FROM source GROUP BY city_code)"
   must_be_less_than: 0.60
-  severity: warning
+  severity: medium
   category: distribution
 ```
 
@@ -375,11 +375,18 @@ pre-transforms → PRE quality rules → good/bad split → post-transforms → 
 
 ## Severity
 
-| Severity | Behaviour |
+Severity says how much a rule matters. It does not change what happens to the row: a row that breaks any rule is quarantined, so someone can investigate it.
+
+| Severity | Use it for |
 |---|---|
-| `error` | Quarantine the row (default) — bad data never reaches downstream. |
-| `warning` | Log the issue, keep the row — data flows, team is alerted. |
-| `info` | Log only, no action — observability. |
+| `critical` | The rules that matter most. |
+| `high` | Rules the data must normally meet (default). |
+| `medium` | Rules worth fixing, but less urgent. |
+| `low` | Minor issues to keep an eye on. |
+
+A domain can set a different pass mark for each level in `slo.quality.by_severity`.
+
+`error`, `warning` and `info` are older words for high, medium and low, and are still read.
 
 ---
 
@@ -408,5 +415,6 @@ quarantine:
 | `write_mode` | How rows are written (append/overwrite). |
 | `include_error_reason` | Attach the failing rule name + reason to each row. |
 | `fail_on_quarantine` | Escalate: any quarantined row aborts the run. |
+| `documents` | Only for a contract that reads documents (`extraction`): `fail_above_rejected` (default `0.5`) over `over_at_least` documents (default `10`). One poor scan leaves the run `partial`; most documents rejected, as after a supplier changes its layout, fails it. A smaller batch is counted with the documents before it. |
 | `notifications_enabled` / `strict_notifications` | Emit alerts on quarantine events. |
 | `notifications` | A list of `Notification` targets — see **[Notifications](notifications.md)**. |
