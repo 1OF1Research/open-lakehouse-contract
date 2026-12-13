@@ -23,25 +23,20 @@ theme:
     text: "Inter"
     code: "JetBrains Mono"
   palette:
-    # Auto: follow the visitor's OS preference (dark-OS → near-black, light-OS → white).
-    - media: "(prefers-color-scheme)"
-      toggle:
-        icon: material/brightness-auto
-        name: Switch to light mode
-    - media: "(prefers-color-scheme: light)"
-      scheme: default
-      primary: custom
-      accent: light blue
-      toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
-    - media: "(prefers-color-scheme: dark)"
-      scheme: slate
+    # Bright by default, whatever the visitor's computer is set to; dark is a choice (as on the
+    # LakeLogic docs). No `media` here: with it, a dark computer opens the dark site.
+    - scheme: default
       primary: custom
       accent: light blue
       toggle:
         icon: material/brightness-4
-        name: Switch to system preference
+        name: Switch to dark mode
+    - scheme: slate
+      primary: custom
+      accent: light blue
+      toggle:
+        icon: material/brightness-7
+        name: Switch to light mode
   features:
     # navigation.instant removed: its SPA-style page swaps re-trigger mermaid and leave
     # a stray "Syntax error" bomb on diagram-free pages. Full loads render mermaid cleanly.
