@@ -18,6 +18,7 @@ unittest, not pytest: ``tests/`` runs under ``python -m unittest discover`` with
 
 from __future__ import annotations
 
+import datetime
 import glob
 import unittest
 from pathlib import Path
@@ -127,6 +128,70 @@ class RejectsWhatIsActuallyWrongTests(unittest.TestCase):
     def test_a_misspelled_key_is_named(self) -> None:
         with self.assertRaisesRegex(ValueError, "ownership.jira_porject"):
             load_strict_domain({"domain": "d", "ownership": {"jira_porject": "KAN"}})
+
+    def test_owner_roles_and_the_dpo_sign_off_are_part_of_the_standard(self):
+        model = load_strict_domain(
+            {
+                "domain": "care",
+                "ownership": {
+                    "team": "care_data",
+                    "business_owner": {
+                        "name": "Director of Care",
+                        "accountable_for": ["cost"],
+                    },
+                    "data_steward": {
+                        "name": "Care Steward",
+                        "accountable_for": "pii_signoff",
+                    },
+                    "technical_owner": {"group": "platform"},
+                    "support": {"user": "u-1", "notify": ["#care-data"]},
+                },
+                "compliance": {
+                    "dpo_reviewed": True,
+                    "dpo_review": {
+                        "reviewed_by": "DPO",
+                        "reviewed_on": datetime.date(2026, 12, 7),
+                        "outcome": "Approved.",
+                    },
+                    "frameworks": {
+                        "gdpr": {
+                            "applicable": True,
+                            "dpo_review": {"reviewed_by": "DPO"},
+                        }
+                    },
+                },
+            }
+        )
+        self.assertEqual(model.ownership.data_steward.name, "Care Steward")
+        self.assertIs(model.compliance.dpo_reviewed, True)
+
+    def test_a_system_says_the_format_and_project_of_its_run_records(self):
+        load_strict_system(
+            {
+                "metadata": {
+                    "run_log_table_format": "iceberg",
+                    "slo_checks_table_format": "iceberg",
+                    "bigquery_project": "{catalog}",
+                }
+            }
+        )
+
+    def test_an_owner_must_be_named_and_answer_for_something_real(self):
+        for party in (
+            {"accountable_for": ["cost"]},
+            {"name": "A", "accountable_for": ["everything"]},
+        ):
+            with self.assertRaises(ValueError):
+                load_strict_domain(
+                    {"domain": "d", "ownership": {"business_owner": party}}
+                )
+        with self.assertRaisesRegex(ValueError, "ownership.data_steward.nmae"):
+            load_strict_domain(
+                {
+                    "domain": "d",
+                    "ownership": {"data_steward": {"name": "A", "nmae": "B"}},
+                }
+            )
 
 
 class FormsThatMustKeepWorkingTests(unittest.TestCase):

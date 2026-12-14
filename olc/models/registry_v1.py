@@ -30,9 +30,10 @@ questions and stay separate.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from olc.models._nested import (
     DatabaseWrite,  # noqa: F401 - resolves Materialization.write on registry subclasses
@@ -58,6 +59,8 @@ __all__ = [
     "Cardinality",
     "StoryStep",
     "StoryStepKind",
+    "AccountableFor",
+    "DPOReview",
     "DataProductEntry",
     "DomainCompliance",
     "DomainCost",
@@ -72,6 +75,7 @@ __all__ = [
     "OLCDomainV1",
     "OLCSystemV1",
     "OwnershipContact",
+    "OwnershipParty",
     "RegistryEnvironment",
     "RegistryNotification",
     "RegistryQuarantine",
@@ -112,6 +116,39 @@ class OwnershipContact(_Base):
     slack: Optional[str] = None
 
 
+#: What an owner answers for: the kind of judgement a question needs.
+AccountableFor = Literal[
+    "blocking_questions",
+    "business_semantics",
+    "pii_signoff",
+    "cost",
+    "source_authority",
+    "operational",
+]
+
+
+class OwnershipParty(_Base):
+    """One accountable person or group, and what they answer for.
+
+    ``name`` is for reading; ``user`` / ``group`` are stable ids a runtime can resolve. A
+    party needs at least one of the three: an owner nobody can name is not an owner.
+    """
+
+    name: Optional[str] = None
+    user: Optional[str] = None
+    group: Optional[str] = None
+    accountable_for: Optional[Union[AccountableFor, List[AccountableFor]]] = None
+    notify: Optional[Union[str, List[str]]] = None
+    may_waive_questions: Optional[bool] = None
+    escalation_policy: Optional[str] = None
+
+    @model_validator(mode="after")
+    def _someone_is_named(self) -> "OwnershipParty":
+        if not any((v or "").strip() for v in (self.name, self.user, self.group)):
+            raise ValueError("needs at least one of name, user or group")
+        return self
+
+
 class DomainOwnership(_Base):
     """Who answers for this domain.
 
@@ -119,8 +156,15 @@ class DomainOwnership(_Base):
     structure: a team, an escalation list with roles, and the accounting handles
     (``cost_center``, ``jira_project``) that neither belongs on a single dataset nor
     survives being flattened into one string.
+
+    The four roles are the people; ``domain_owner`` / ``team`` stay the accountable group
+    and the fallback when a role is not declared.
     """
 
+    business_owner: Optional[OwnershipParty] = None
+    data_steward: Optional[OwnershipParty] = None
+    technical_owner: Optional[OwnershipParty] = None
+    support: Optional[OwnershipParty] = None
     domain_owner: Optional[str] = None
     team: Optional[str] = None
     contacts: List[OwnershipContact] = Field(default_factory=list)
@@ -261,7 +305,23 @@ class ComplianceFramework(_Base):
     legal_basis: Optional[str] = None
     special_category_data: Optional[bool] = None
     dpia_required: Optional[bool] = None
+    dpo_review: Optional[DPOReview] = None
     notes: Optional[str] = None
+
+
+class DPOReview(_Base):
+    """A data protection officer's review: whether one is needed, and how it ended."""
+
+    required: Optional[bool] = None
+    reason: Optional[str] = None
+    ticket: Optional[str] = None
+    reviewed_by: Optional[str] = None
+    #: YAML reads an unquoted ``2026-12-07`` as a date, so both are accepted.
+    reviewed_on: Optional[Union[date, str]] = None
+    #: When the review is, or was, due. ``next_review`` is the one after it.
+    review_date: Optional[Union[date, str]] = None
+    next_review: Optional[Union[date, str]] = None
+    outcome: Optional[str] = None
 
 
 class ComplianceProcessor(_Base):
@@ -293,6 +353,9 @@ class DomainCompliance(_Base):
     risk_level: Optional[str] = None
     risk_triggers: Optional[List[str]] = None
     dpo_review_required: Optional[bool] = None
+    #: The sign-off itself, for the whole domain. ``dpo_review`` says who and when.
+    dpo_reviewed: Optional[bool] = None
+    dpo_review: Optional[DPOReview] = None
     frameworks: Optional[Union[Dict[str, ComplianceFramework], List[str]]] = None
     data_residency: Optional[str] = None
     cross_border_transfer: Optional[bool] = None
@@ -557,6 +620,10 @@ class SystemMetadata(_Base):
     platform: Optional[str] = None
     slo_checks_table: Optional[str] = None
     slo_checks_backend: Optional[str] = None
+    #: The table format of those records (``delta``, ``iceberg``). SLO checks follow the run log
+    #: when they name none.
+    run_log_table_format: Optional[str] = None
+    slo_checks_table_format: Optional[str] = None
     #: ``run_log_backend: dlt`` writes the run log to a database (Postgres, SQL Server, …);
     #: these say which one, as on a target or quarantine (2026-11-18: wherever data can be
     #: written, its run log can be written too - the runtime reads them, the schema did not).
@@ -592,6 +659,8 @@ class SystemMetadata(_Base):
     # The Snowflake estate's existing spelling, read by name in the engine today.
     snowflake_database: Optional[str] = None
     snowflake_schema: Optional[str] = None
+    #: The Google Cloud project a BigQuery run log and quarantine are written in.
+    bigquery_project: Optional[str] = None
 
 
 class SystemStorage(_Base):
