@@ -8312,6 +8312,59 @@
       ],
       "title": "ContractRetention",
       "type": "object"
+    },
+    "ContractErasure": {
+      "additionalProperties": false,
+      "description": "``compliance.erasure`` on a contract: the same keys as the domain's\n(``registry_v1.ComplianceErasure``), for this dataset only.",
+      "properties": {
+        "strategy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "How a subject's records are removed: delete, nullify, anonymize \u2026",
+          "title": "Strategy"
+        },
+        "subject_id_column": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The field that identifies the data subject (e.g. resident_id): the key an access or erasure request is answered by. A list when a row identifies several people (e.g. [rider_id, driver_id]). Each must be a field of this contract. Overrides the domain's subject_id_column.",
+          "title": "Subject Id Column"
+        },
+        "emit_with_pipeline_metadata": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Write erasure results with the pipeline's run metadata.",
+          "title": "Emit With Pipeline Metadata"
+        }
+      },
+      "title": "ContractErasure",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -8602,7 +8655,7 @@
     },
     "compliance": {
       "additionalProperties": true,
-      "description": "Compliance settings. Open map; `retention` is modelled (ContractRetention): this contract's own retention period, overriding its domain's layer period.",
+      "description": "Compliance settings. Open map; `retention` is modelled (ContractRetention): this contract's own retention period, overriding its domain's layer period. `erasure` is modelled (ContractErasure): `subject_id_column` names the field that identifies the data subject.",
       "title": "Compliance",
       "type": "object",
       "properties": {
@@ -8610,6 +8663,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/ContractRetention"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "erasure": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContractErasure"
             },
             {
               "type": "null"

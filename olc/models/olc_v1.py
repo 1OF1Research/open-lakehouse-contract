@@ -156,6 +156,37 @@ class OLCContractV1(BaseModel):
                 ) from None
         return self
 
+    @model_validator(mode="after")
+    def _compliance_erasure_is_well_formed(self) -> OLCContractV1:
+        """``compliance.erasure`` is typed like the domain's, and its ``subject_id_column``
+        must be a field of this contract: a wrong name would answer an erasure request
+        with nothing, silently (2026-12-15)."""
+        erasure = self.compliance.get("erasure") if isinstance(self.compliance, dict) else None
+        if erasure is None:
+            return self
+        from pydantic import ValidationError
+
+        from olc.models.compliance import ContractErasure
+
+        try:
+            parsed = ContractErasure.model_validate(erasure)
+        except ValidationError as exc:
+            problems = "; ".join(
+                f"{'.'.join(str(p) for p in e['loc']) or 'erasure'}: {e['msg']}"
+                for e in exc.errors()
+            )
+            raise ValueError(f"compliance.erasure is not valid: {problems}") from None
+        column = parsed.subject_id_column
+        columns = [column] if isinstance(column, str) else list(column or [])
+        names = {f.name for f in (self.model.fields or [])} if self.model else set()
+        missing = [c for c in columns if names and c not in names]
+        if missing:
+            raise ValueError(
+                f"compliance.erasure.subject_id_column {', '.join(map(repr, missing))} "
+                "is not a field of this contract"
+            )
+        return self
+
     # ── required identity ────────────────────────────────────────────────────
     version: SemVer
     info: Info
@@ -218,7 +249,8 @@ class OLCContractV1(BaseModel):
         default_factory=dict,
         description="Compliance settings. Open map; `retention` is modelled "
         "(ContractRetention): this contract's own retention period, overriding its domain's "
-        "layer period.",
+        "layer period. `erasure` is modelled (ContractErasure): `subject_id_column` names the "
+        "field that identifies the data subject.",
     )
     tier: Optional[str] = None
     entity: Optional[str] = Field(

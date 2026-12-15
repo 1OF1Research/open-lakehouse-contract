@@ -5,9 +5,9 @@ description: The `compliance` block — an open, free-form slot for classificati
 
 # Compliance (`compliance`)
 
-`compliance` is a **free-form object** — a deliberately open slot for **classification and controls** that belong to the data product but aren't part of its shape: regulatory scope, retention, residency, ownership approvals, and the like. The schema places **no constraints** on its keys (`additionalProperties: true`), so you attach whatever your organisation's governance model needs — with one exception, [`retention`](#retention), which is typed.
+`compliance` is a **free-form object** — a deliberately open slot for **classification and controls** that belong to the data product but aren't part of its shape: regulatory scope, retention, residency, ownership approvals, and the like. The schema places **no constraints** on its keys (`additionalProperties: true`), so you attach whatever your organisation's governance model needs — with two exceptions, [`retention`](#retention) and [`erasure`](#erasure), which are typed.
 
-Apart from `retention`, these keys are **illustrative, not a schema** — pick what your governance model uses:
+Apart from `retention` and `erasure`, these keys are **illustrative, not a schema** — pick what your governance model uses:
 
 ```yaml
 compliance:
@@ -63,6 +63,25 @@ compliance:
 | `basis` | no | Why this period applies: `legal`, `contract`, or a sentence. |
 
 **Precedence:** the contract's `compliance.retention.period`, else the domain's period for the contract's layer, else no retention promise. A misspelled key or an invalid period is rejected, because a typo here would silently fall back to the layer's period.
+
+## Erasure
+
+`compliance.erasure` says how a data subject's records are found and removed in this dataset. `subject_id_column` names the field that identifies the person: the key an access or erasure request is answered by. It uses the same keys as the domain's `compliance.erasure` in `_domain.yaml`, and overrides it for this contract.
+
+```yaml
+compliance:
+  erasure:
+    subject_id_column: resident_id   # must be a field of this contract
+    strategy: nullify                 # optional: delete | nullify | anonymize ...
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `subject_id_column` | no | The field that identifies the data subject, or a list when a row identifies several people (`[rider_id, driver_id]`). Each must be one of the contract's fields. |
+| `strategy` | no | How a subject's records are removed. |
+| `emit_with_pipeline_metadata` | no | Write erasure results with the pipeline's run metadata. |
+
+**Precedence:** the contract's `subject_id_column`, else the domain's when the contract has that field, else none declared. A misspelled key, or a column the contract does not have, is rejected: either would answer an erasure request with nothing.
 
 ## Why it's free-form (and not typed)
 

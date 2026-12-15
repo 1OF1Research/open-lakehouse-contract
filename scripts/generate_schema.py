@@ -205,17 +205,17 @@ def _type_compliance_retention(schema: dict) -> None:
     own entries there — so this runs AFTER nested closing: ``retention`` is typed and closed,
     every other key under ``compliance`` is still allowed.
     """
-    from olc.models.compliance import ContractRetention
+    from olc.models.compliance import ContractErasure, ContractRetention
 
-    definition = ContractRetention.model_json_schema()
-    definition["additionalProperties"] = False
-    schema.setdefault("$defs", {})["ContractRetention"] = definition
     compliance = schema["properties"]["compliance"]
-    compliance["properties"] = {
-        "retention": {
-            "anyOf": [{"$ref": "#/$defs/ContractRetention"}, {"type": "null"}]
+    compliance["properties"] = {}
+    for key, model in (("retention", ContractRetention), ("erasure", ContractErasure)):
+        definition = model.model_json_schema()
+        definition["additionalProperties"] = False
+        schema.setdefault("$defs", {})[model.__name__] = definition
+        compliance["properties"][key] = {
+            "anyOf": [{"$ref": f"#/$defs/{model.__name__}"}, {"type": "null"}]
         }
-    }
     compliance["additionalProperties"] = True
 
 

@@ -1,6 +1,6 @@
 # Open Lakehouse Contract — format reference
 
-Generated from `schema/open-lakehouse-contract.schema.json` (sha `25e31f302031`). Do not
+Generated from `schema/open-lakehouse-contract.schema.json` (sha `30d8826f72b0`). Do not
 edit by hand: run `python scripts/generate_reference.py`. When writing or changing a
 contract, use ONLY the keys below, then validate with `olc validate <path>`.
 
@@ -184,7 +184,7 @@ model:
 | `service_levels` | ServiceLevel (nullable) |  |
 | `profiling` | Profiling (nullable) |  |
 | `quarantine` | Quarantine (nullable) |  |
-| `compliance` | object (free-form) | Compliance settings. Open map; `retention` is modelled (ContractRetention): this contract's own retention period, overriding its domain's layer period. |
+| `compliance` | object (free-form) | Compliance settings. Open map; `retention` is modelled (ContractRetention): this contract's own retention period, overriding its domain's layer period. `erasure` is modelled (ContractErasure): `subject_id_column` names the field that identifies the data subject. |
 | `tier` | string (nullable) |  |
 | `entity` | string (nullable) | Business map: the business concept this contract represents (e.g. `Payment`), by its name in the domain file's `concepts`. Optional; merging it confirms the mapping. |
 | `contract_file_name` | string (nullable) |  |
@@ -642,6 +642,18 @@ Unknown keys rejected.
 | `column` | string (nullable) | The column whose OLDEST value measures a record's age (e.g. signup_date). Omitted: the runtime's default age columns. |
 | `starts` | "record_created" \| "relationship_ended" \| "custom" (nullable) | When the retention clock starts: record_created, relationship_ended (e.g. six years after an account closes), or custom (explain in `basis`). |
 | `basis` | string (nullable) | Why this period applies (e.g. legal, contract, 'Tax: 6 years from signup'). |
+
+Unknown keys rejected.
+
+## ContractErasure
+
+``compliance.erasure`` on a contract: the same keys as the domain's (``registry_v1.ComplianceErasure``), for this dataset only.
+
+| key | type | notes |
+|---|---|---|
+| `strategy` | string (nullable) | How a subject's records are removed: delete, nullify, anonymize … |
+| `subject_id_column` | string \| list[string] (nullable) | The field that identifies the data subject (e.g. resident_id): the key an access or erasure request is answered by. A list when a row identifies several people (e.g. [rider_id, driver_id]). Each must be a field of this contract. Overrides the domain's subject_id_column. |
+| `emit_with_pipeline_metadata` | boolean (nullable) | Write erasure results with the pipeline's run metadata. |
 
 Unknown keys rejected.
 

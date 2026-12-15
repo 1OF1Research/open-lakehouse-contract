@@ -1,15 +1,21 @@
 """Contract-level compliance blocks that OLC models (the rest of ``compliance`` stays open).
 
 ``compliance`` is a free-form map on the contract: the runtime reads it by key, and
-existing contracts carry their own entries there (``erasure``, ``strategy`` …). One entry
-is modelled because a misspelling in it fails silently in the worst place:
+existing contracts carry their own entries there (``strategy`` …). Two entries are
+modelled because a misspelling in them fails silently in the worst place:
 
 ``compliance.retention`` — how long THIS dataset's records may be kept, and what measures
 a record's age. It overrides the domain's per-layer period (``registry_v1.DomainRetention``)
 for this contract only, so personal data can be held to a different period than the rest
 of its layer (driver records six years, trips ninety days).
 
-Precedence, for every reader: ``compliance.retention.period`` on the contract, else the
+``compliance.erasure`` — how a data subject's records are found and removed in THIS dataset.
+``subject_id_column`` names the field that identifies the person (``resident_id``), the key an
+access or erasure request is answered by. It overrides the domain's
+``compliance.erasure.subject_id_column`` (``registry_v1.ComplianceErasure``): the same three
+keys, so a contract says it the same way its domain does.
+
+Retention precedence, for every reader: ``compliance.retention.period`` on the contract, else the
 domain's period for the contract's layer, else no promise.
 
 Compatibility: the docs have shown ``retention: { period: 400d, basis: legal }`` since the
@@ -20,7 +26,7 @@ accepted beside ISO 8601, and :func:`iso_period` turns either into ISO for a rea
 from __future__ import annotations
 
 import re
-from typing import Literal, Optional
+from typing import List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -78,3 +84,26 @@ class ContractRetention(BaseModel):
                 f"{v!r} is not a duration: give at least one amount, e.g. P90D or P6Y"
             )
         return v
+
+
+class ContractErasure(BaseModel):
+    """``compliance.erasure`` on a contract: the same keys as the domain's
+    (``registry_v1.ComplianceErasure``), for this dataset only."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    strategy: Optional[str] = Field(
+        default=None,
+        description="How a subject's records are removed: delete, nullify, anonymize …",
+    )
+    subject_id_column: Optional[Union[str, List[str]]] = Field(
+        default=None,
+        description="The field that identifies the data subject (e.g. resident_id): the key "
+        "an access or erasure request is answered by. A list when a row identifies several "
+        "people (e.g. [rider_id, driver_id]). Each must be a field of this contract. "
+        "Overrides the domain's subject_id_column.",
+    )
+    emit_with_pipeline_metadata: Optional[bool] = Field(
+        default=None,
+        description="Write erasure results with the pipeline's run metadata.",
+    )
