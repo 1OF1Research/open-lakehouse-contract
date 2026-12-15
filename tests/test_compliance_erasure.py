@@ -27,12 +27,20 @@ def contract(compliance: dict) -> dict:
 
 class TestContractErasure(unittest.TestCase):
     def test_a_subject_column_that_is_a_field_validates(self) -> None:
-        c = load_strict(contract({"erasure": {"subject_id_column": "resident_id", "strategy": "nullify"}}))
+        c = load_strict(
+            contract(
+                {"erasure": {"subject_id_column": "resident_id", "strategy": "nullify"}}
+            )
+        )
         self.assertEqual(c.compliance["erasure"]["subject_id_column"], "resident_id")
 
     def test_a_row_that_identifies_two_people_lists_both(self) -> None:
-        c = load_strict(contract({"erasure": {"subject_id_column": ["resident_id", "tenancy_id"]}}))
-        self.assertEqual(c.compliance["erasure"]["subject_id_column"], ["resident_id", "tenancy_id"])
+        c = load_strict(
+            contract({"erasure": {"subject_id_column": ["resident_id", "tenancy_id"]}})
+        )
+        self.assertEqual(
+            c.compliance["erasure"]["subject_id_column"], ["resident_id", "tenancy_id"]
+        )
 
     def test_the_strategy_alone_still_validates(self) -> None:
         """Contracts already carry `erasure: {strategy: nullify}`."""
@@ -49,7 +57,14 @@ class TestContractErasure(unittest.TestCase):
         self.assertIn("subject_column", str(ctx.exception))
 
     def test_other_compliance_keys_stay_open(self) -> None:
-        load_strict(contract({"right_to_erasure": True, "erasure": {"subject_id_column": "resident_id"}}))
+        load_strict(
+            contract(
+                {
+                    "right_to_erasure": True,
+                    "erasure": {"subject_id_column": "resident_id"},
+                }
+            )
+        )
 
 
 if __name__ == "__main__":

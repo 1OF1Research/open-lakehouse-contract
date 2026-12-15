@@ -161,7 +161,11 @@ class OLCContractV1(BaseModel):
         """``compliance.erasure`` is typed like the domain's, and its ``subject_id_column``
         must be a field of this contract: a wrong name would answer an erasure request
         with nothing, silently (2026-12-15)."""
-        erasure = self.compliance.get("erasure") if isinstance(self.compliance, dict) else None
+        erasure = (
+            self.compliance.get("erasure")
+            if isinstance(self.compliance, dict)
+            else None
+        )
         if erasure is None:
             return self
         from pydantic import ValidationError
