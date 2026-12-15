@@ -6,6 +6,15 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
+## [0.40.0] — 2026-12-15
+
+### Added
+
+- **registry**: Retention.source states how long the source system keeps a record
+
+### Documentation
+
+- Update changelog for v0.39.0
 ## [0.39.0] — 2026-12-15
 
 ### Added
@@ -478,6 +487,7 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ---
 
 <!-- Link definitions -->
+[0.40.0]: https://github.com/LakeLogic/open-lakehouse-contract/compare/v0.39.0...v0.40.0
 [0.39.0]: https://github.com/LakeLogic/open-lakehouse-contract/compare/v0.38.1...v0.39.0
 [0.38.1]: https://github.com/LakeLogic/open-lakehouse-contract/compare/v0.38.0...v0.38.1
 [0.38.0]: https://github.com/LakeLogic/open-lakehouse-contract/compare/v0.37.1...v0.38.0
