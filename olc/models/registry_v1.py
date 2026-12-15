@@ -30,6 +30,7 @@ questions and stay separate.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Any, Dict, List, Literal, Optional, Union
 
@@ -365,11 +366,31 @@ class DomainCompliance(_Base):
 
 
 class DomainRetention(_Base):
-    """ISO-8601 durations per layer (``P7D``, ``P90D``, ``P7Y``)."""
+    """ISO-8601 durations per layer (``P7D``, ``P90D``, ``P7Y``), and for the source system.
 
+    ``source`` is how long the source system should keep a record, stated by the domain owner.
+    It is the limit the lakehouse copies are compared with: a copy kept longer than the source
+    needs a recorded reason. An asset contract's ``compliance.retention.period`` overrides it
+    for that asset.
+    """
+
+    source: Optional[str] = None
     bronze: Optional[str] = None
     silver: Optional[str] = None
     gold: Optional[str] = None
+
+    @field_validator("source")
+    @classmethod
+    def _source_is_a_duration(cls, v: Optional[str]) -> Optional[str]:
+        """New key, so it is checked from the start: ISO 8601 or the short form (``6y``)."""
+        if v is None:
+            return v
+        from olc.models.compliance import RETENTION_PERIOD
+
+        text = str(v).strip()
+        if not re.match(RETENTION_PERIOD, text) or text in ("P", "PT") or text.endswith("T"):
+            raise ValueError(f"retention.source {v!r} is not a duration: use e.g. P6Y or 6y")
+        return text
 
 
 class SilverQualityCoverage(_Base):

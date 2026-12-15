@@ -434,3 +434,19 @@ class SourceSystemBlockTests(unittest.TestCase):
     def test_a_misspelled_key_inside_the_block_is_named(self) -> None:
         with self.assertRaisesRegex(ValueError, "source_system.vendr"):
             load_strict_system({"system": "s", "source_system": {"vendr": "Sage"}})
+
+
+class SourceRetentionTests(unittest.TestCase):
+    """``retention.source``: how long the source system keeps a record."""
+
+    def test_source_period_is_accepted_in_both_forms(self) -> None:
+        for period in ("P6Y", "6y", "P90D"):
+            with self.subTest(period=period):
+                load_strict_domain({"domain": "d", "retention": {"source": period, "bronze": "P7D"}})
+
+    def test_a_source_period_that_is_not_a_duration_is_refused_by_name(self) -> None:
+        for bad in ("six years", "P", "PT", 6):
+            with self.subTest(bad=bad):
+                with self.assertRaises(Exception) as caught:
+                    load_strict_domain({"domain": "d", "retention": {"source": bad}})
+                self.assertIn("source", str(caught.exception))
