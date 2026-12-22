@@ -1,0 +1,7 @@
+info:
+  title: Missing version
+  table_name: missing_version
+model:
+  fields:
+    - name: id
+      type: integer
